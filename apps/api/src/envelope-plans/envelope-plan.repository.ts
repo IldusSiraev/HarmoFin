@@ -94,6 +94,25 @@ function auditValues(record: EnvelopePlanRecord): Prisma.InputJsonValue {
 }
 
 export class EnvelopePlanRepository {
+  findPeriodTarget(
+    tx: Prisma.TransactionClient,
+    budgetId: string,
+    envelopeId: string,
+    startsOn: string,
+  ) {
+    return tx.envelopePeriod.findFirst({
+      where: { budgetId, envelopeId, startsOn: new Date(startsOn + 'T00:00:00Z') },
+      select: { targetMinor: true, targetStatus: true },
+    });
+  }
+
+  listActivePeriodEnvelopes(tx: Prisma.TransactionClient, budgetId: string) {
+    return tx.envelope.findMany({
+      where: { budgetId, archivedAt: null, periodSlot: { not: null } },
+      select: { id: true, name: true, periodSlot: true },
+    });
+  }
+
   async lockBudget(tx: Prisma.TransactionClient, budgetId: string): Promise<void> {
     await tx.$queryRaw`
       SELECT "id" FROM "budgets"

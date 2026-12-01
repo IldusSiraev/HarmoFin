@@ -628,6 +628,7 @@ async function downloadCsv() {
       <OperationForm
         v-if="selectedTransaction"
         :key="selectedTransaction.id"
+        :budget-id="budget?.id"
         :current="selectedTransaction"
         :accounts="ownAccounts"
         :categories="categories"

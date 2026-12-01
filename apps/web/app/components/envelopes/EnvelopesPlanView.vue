@@ -553,9 +553,7 @@ async function onMoveDone(result: MovePanelResult): Promise<void> {
   void restoreFocus();
 }
 
-// Period target dialog. The envelope DTO does not carry the current period, so
-// it is taken from the dashboard only when it demonstrably belongs to this
-// envelope (an assignment of the envelope in that period).
+// Resolve the target from fresh canonical server dates, never from protected money.
 // The dialog resets only when it opens, so the period is resolved first and the
 // dialog opens afterwards with its final periodStart.
 
@@ -569,22 +567,19 @@ async function startTarget(envelope: EnvelopePlanDto): Promise<void> {
   targetEnvelope.value = null;
   const seq = ++targetSeq;
   let periodStart: string | null = null;
+  let selected = envelope;
   try {
-    const dashboard = await planV2.getDashboard(props.budgetId);
+    const fresh = await planV2.listEnvelopes(props.budgetId);
     if (seq !== targetSeq) return;
-    const periodId = dashboard.period.periodId;
-    const belongs =
-      periodId !== null &&
-      dashboard.protectedAssignments.some(
-        (item) => item.envelopeId === envelope.id && item.periodId === periodId,
-      );
-    periodStart = belongs ? dashboard.period.start : null;
+    const found = fresh.items.find((item) => item.id === envelope.id);
+    selected = found ?? envelope;
+    periodStart = found?.targetPeriod?.start ?? null;
   } catch {
     if (seq !== targetSeq) return;
     periodStart = null;
   }
   targetPeriodStart.value = periodStart;
-  targetEnvelope.value = envelope;
+  targetEnvelope.value = selected;
 }
 
 function closeTarget(): void {

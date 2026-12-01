@@ -1240,62 +1240,44 @@ describe('v2 envelopes: периоды конверта в ответе', () => 
       }).format(new Date());
       const at = (delta: number) =>
         new Date(new Date(`${localToday}T00:00:00Z`).getTime() + delta * dayMs);
-      await prisma.budget.update({ where: { id: ctx.periods!.budgetId }, data: { timezone } });
-      const previousSlot = await currentSlot();
-      await prisma.envelope.update({
-        where: { id: periodEnvelope },
-        data: { periodSlot: await currentSlot(timezone) },
-      });
-      const rows = await prisma.envelopePeriod.createManyAndReturn({
-        data: [
-          {
-            id: randomUUID(),
-            budgetId: ctx.periods!.budgetId,
-            envelopeId: periodEnvelope,
-            startsOn: at(0),
-            endsOn: at(0),
-          },
-          {
-            id: randomUUID(),
-            budgetId: ctx.periods!.budgetId,
-            envelopeId: periodEnvelope,
-            startsOn: at(1),
-            endsOn: at(1),
-          },
-          {
-            id: randomUUID(),
-            budgetId: ctx.periods!.budgetId,
-            envelopeId: periodEnvelope,
-            startsOn: at(-1),
-            endsOn: at(-1),
-          },
-        ],
-      });
-      const [todayRow, tomorrowRow, yesterdayRow] = rows as unknown as [
-        { id: string },
-        { id: string },
-        { id: string },
-      ];
+      // Each timezone owns its budget/envelope: neighboring dates may equal the
+      // shared monetary fixture's startsOn when UTC and the budget day differ.
+      const email = `v2-env-timezone-${randomUUID()}@harmofin.test`;
       try {
-        const item = (await listOwn()).find((row) => row.id === periodEnvelope)!;
+        const owner = await register(email);
+        const settings = await prisma.budget.update({
+          where: { id: owner.budgetId },
+          data: { timezone, planModelVersion: 2, planModelActivatedOn: new Date() },
+        });
+        const created = await service!.create(
+          owner.userId,
+          owner.budgetId,
+          {
+            name: 'Период часового пояса',
+            envelopeType: 'CURRENT_EXPENSES',
+            periodSlot: cycleAndPeriodFor(settings, localToday).period.id,
+          },
+          'timezone-envelope',
+        );
+        const rows = await prisma.envelopePeriod.createManyAndReturn({
+          data: [0, 1, -1].map((delta) => ({
+            id: randomUUID(),
+            budgetId: owner.budgetId,
+            envelopeId: created.body.id,
+            startsOn: at(delta),
+            endsOn: at(delta),
+          })),
+        });
+        const [todayRow, tomorrowRow, yesterdayRow] = rows;
+        const item = (await service!.get(owner.userId, owner.budgetId, created.body.id)).body;
         const byId = new Map(item.periods.map((period) => [period.periodId, period]));
-
-        expect(byId.get(todayRow.id)?.current).toBe(true);
-        expect(byId.has(tomorrowRow.id)).toBe(false);
-        // Yesterday of the budget timezone has no money and is not current: hidden.
-        expect(byId.has(yesterdayRow.id)).toBe(false);
+        expect(byId.get(todayRow!.id)?.current).toBe(true);
+        expect(byId.has(tomorrowRow!.id)).toBe(false);
+        expect(byId.has(yesterdayRow!.id)).toBe(false);
       } finally {
-        await prisma.envelopePeriod.deleteMany({
-          where: { id: { in: rows.map((row) => row.id) } },
-        });
-        await prisma.budget.update({
-          where: { id: ctx.periods!.budgetId },
-          data: { timezone: 'UTC' },
-        });
-        await prisma.envelope.update({
-          where: { id: periodEnvelope },
-          data: { periodSlot: previousSlot },
-        });
+        // Also runs when registration, period creation or assertions fail.
+        const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+        await cleanupUser(user?.id ?? '');
       }
     },
   );

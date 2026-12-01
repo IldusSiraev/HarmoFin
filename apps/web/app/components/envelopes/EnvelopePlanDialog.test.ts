@@ -282,3 +282,25 @@ describe('EnvelopePlanDialog: статус и история', () => {
     expect(plain(document.body.textContent ?? '')).not.toContain('Принадлежит участнику');
   });
 });
+
+it('separates saved 60000 for concrete dates from future proposals of 65000', async () => {
+  await mountDialog({
+    envelope: envelope('env-second', 'Второй период', {
+      periodSlot: 'SECOND',
+      targetPeriod: {
+        start: '2026-11-25',
+        end: '2026-12-09',
+        targetMinor: '6000000',
+        targetStatus: 'CONFIRMED',
+      },
+    }),
+    ruleSummary: 'Фиксированная сумма, 65 000 ₽',
+  });
+  const goal = plain(document.querySelector('[data-testid="period-goal"]')?.textContent ?? '');
+  const rule = plain(document.querySelector('[data-testid="plan-dialog-rule"]')?.textContent ?? '');
+  expect(goal).toContain('25 ноября – 9 декабря');
+  expect(goal).toContain('60 000,00');
+  expect(goal).not.toContain('65 000');
+  expect(rule).toContain('Предлагать для следующих периодов');
+  expect(rule).toContain('65 000');
+});

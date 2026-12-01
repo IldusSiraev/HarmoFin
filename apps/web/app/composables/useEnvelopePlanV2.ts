@@ -85,6 +85,13 @@ export interface FundingConfirmResponse {
 // Envelopes, assignments, movements
 
 /** One period bucket of a period envelope; amounts are minor-unit strings from the server. */
+export interface ExpensePeriodContext {
+  start: string;
+  end: string;
+  envelopeId: string | null;
+  envelopeName: string | null;
+  periodEnvelopeIds: string[];
+}
 export interface EnvelopePeriodDto {
   periodId: string;
   startsOn: string;
@@ -94,6 +101,7 @@ export interface EnvelopePeriodDto {
   balanceMinor: string;
   /** The server decides which period is current (budget timezone). */
   current: boolean;
+  matchesSlot?: boolean;
 }
 
 export interface EnvelopePlanDto {
@@ -113,6 +121,13 @@ export interface EnvelopePlanDto {
   canEdit: boolean;
   /** Period buckets with money movement plus the current one; empty for non-period envelopes. */
   periods?: EnvelopePeriodDto[];
+  /** Server-selected current or upcoming half for editing the target. */
+  targetPeriod?: {
+    start: string;
+    end: string;
+    targetMinor?: string | null;
+    targetStatus?: 'UNSET' | 'DRAFT' | 'CONFIRMED';
+  } | null;
 }
 
 export interface EnvelopePlanListResponse {
@@ -1078,6 +1093,10 @@ export function useEnvelopePlanV2() {
   }
 
   return {
+    expensePeriodContext: (budgetId: string, date: string) =>
+      get<ExpensePeriodContext>(
+        `${base(budgetId)}/expense-period-context?${new URLSearchParams({ date })}`,
+      ),
     previewCycleChange: (budgetId: string, input: CycleChangePreviewRequest) =>
       post<CycleChangePreviewResponse>(`${base(budgetId)}/cycle-change/preview`, input),
     confirmCycleChange: (
@@ -1158,6 +1177,13 @@ export function useEnvelopePlanV2() {
         { ...input, sourceKind: 'FREE' },
         idempotencyKey,
       ),
+    previewMove: (budgetId: string, input: MoveEnvelopeRequest) =>
+      post<{
+        amountMinor: string;
+        sourceRemainingMinor: string;
+        sourcePeriod: { start: string; end: string } | null;
+        destinationPeriod: { start: string; end: string } | null;
+      }>(`${base(budgetId)}/movements/preview`, input),
     move: (budgetId: string, input: MoveEnvelopeRequest, idempotencyKey: string) =>
       postKeyed<MoveEnvelopeResponse>(`${base(budgetId)}/movements`, input, idempotencyKey),
     getEnvelope: (budgetId: string, envelopeId: string) =>

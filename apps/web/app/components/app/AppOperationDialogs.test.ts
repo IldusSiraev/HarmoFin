@@ -7,6 +7,7 @@ const api = {
 };
 const v2 = {
   createTransaction: vi.fn(),
+  expensePeriodContext: vi.fn(),
   createTransfer: vi.fn(),
   payOneTimeObligation: vi.fn(),
   listEnvelopes: vi.fn(),
@@ -940,4 +941,36 @@ describe('AppOperationDialogs', () => {
       wrapper.unmount();
     });
   });
+});
+
+it('chooses the date period until an explicit envelope override, then preserves that choice', async () => {
+  v2.expensePeriodContext.mockResolvedValue({
+    start: '2026-11-25',
+    end: '2026-12-09',
+    envelopeId: 'foreign-envelope',
+    envelopeName: 'Второй период',
+    periodEnvelopeIds: ['envelope-id', 'foreign-envelope'],
+  });
+  const wrapper = mount(AppOperationDialogs, { attachTo: document.body });
+  useOperationDialogs().openOperation('EXPENSE');
+  await flushPromises();
+  expect(
+    document
+      .querySelector('[data-testid="pill-envelope-foreign-envelope"]')
+      ?.getAttribute('aria-checked'),
+  ).toBe('true');
+  click('pill-envelope-envelope-id');
+  await flushPromises();
+  const hint = document.querySelector('[data-testid="expense-period-hint"]');
+  expect(hint?.textContent).toContain('Выбран другой период');
+  // New asynchronous date recommendation must not overwrite the explicit first envelope.
+  const entry = wrapper.findComponent({ name: 'AppOperationEntryDialog' });
+  entry.findComponent({ name: 'ExpensePeriodHint' }).vm.$emit('recommend', 'foreign-envelope');
+  await flushPromises();
+  expect(
+    document
+      .querySelector('[data-testid="pill-envelope-envelope-id"]')
+      ?.getAttribute('aria-checked'),
+  ).toBe('true');
+  wrapper.unmount();
 });

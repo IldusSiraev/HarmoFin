@@ -89,7 +89,7 @@ afterEach(() => {
 describe('PeriodTargetDialog', () => {
   it('explains that the current target cannot be changed when the period is unknown', async () => {
     await mountDialog(null);
-    expect(text()).toContain('Текущая цель периода недоступна');
+    expect(text()).toContain('Не удалось определить период');
     expect(q('[data-testid="target-confirm"]')).toBeNull();
   });
 
@@ -97,7 +97,7 @@ describe('PeriodTargetDialog', () => {
     await mountDialog('2026-10-01');
 
     expect(mocks.v2.updatePeriodTarget).not.toHaveBeenCalled();
-    expect(text()).toContain('подтверждённая цель периода с');
+    expect(text()).toContain('цель периода с');
 
     await type('[data-testid="target-input"]', '65000');
     await click('[data-testid="target-confirm"]');
@@ -118,7 +118,7 @@ describe('PeriodTargetDialog', () => {
     const wrapper = await mountDialog();
     await type('[data-testid="target-input"]', '100');
     await click('[data-testid="target-confirm"]');
-    expect(wrapper.emitted('changed')?.[0]).toEqual(['Цель текущего периода изменена.']);
+    expect(wrapper.emitted('changed')?.[0]).toEqual(['Цель периода изменена.']);
   });
 
   describe('focus of the target block', () => {
@@ -221,3 +221,56 @@ it('чужой конверт: подтверждение цели скрыто,
   expect(document.querySelector('[data-testid="target-confirm"]')).toBeNull();
   expect(text()).toContain('Принадлежит участнику «Ильнура»');
 });
+
+it('prefills saved 60000 and a reopened changed target instead of a rule default', async () => {
+  const saved = envelope({
+    targetPeriod: {
+      start: '2026-11-25',
+      end: '2026-12-09',
+      targetMinor: '6000000',
+      targetStatus: 'CONFIRMED',
+    },
+  });
+  const wrapper = mount(PeriodTargetDialog, {
+    props: { open: true, budgetId: BUDGET, envelope: saved, periodStart: '2026-11-25' },
+    attachTo: document.body,
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  expect(q<HTMLInputElement>('[data-testid="target-input"]')?.value).toBe('60000.00');
+  await type('[data-testid="target-input"]', '61000');
+  await click('[data-testid="target-confirm"]');
+  expect(mocks.v2.updatePeriodTarget.mock.calls[0]?.[3]).toEqual({ target: '61000' });
+  await wrapper.setProps({ open: false });
+  await wrapper.setProps({
+    envelope: { ...saved, targetPeriod: { ...saved.targetPeriod!, targetMinor: '6100000' } },
+    open: true,
+  });
+  await flushPromises();
+  expect(q<HTMLInputElement>('[data-testid="target-input"]')?.value).toBe('61000.00');
+});
+
+it.each([
+  ['CONFIRMED', '0', '0.00'],
+  ['DRAFT', '6500000', '65000.00'],
+  ['UNSET', null, ''],
+] as const)(
+  'prefills %s without losing zero or substituting an unset target',
+  async (targetStatus, targetMinor, expected) => {
+    const wrapper = mount(PeriodTargetDialog, {
+      props: {
+        open: true,
+        budgetId: BUDGET,
+        envelope: envelope({
+          targetPeriod: { start: '2026-11-25', end: '2026-12-09', targetMinor, targetStatus },
+        }),
+        periodStart: '2026-11-25',
+      },
+      attachTo: document.body,
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+    expect(q<HTMLInputElement>('[data-testid="target-input"]')?.value).toBe(expected);
+    if (targetStatus === 'DRAFT') expect(text()).toContain('ещё не подтверждена');
+  },
+);

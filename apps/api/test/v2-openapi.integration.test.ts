@@ -56,6 +56,7 @@ const EXPECTED_V2: Array<[Method, string]> = [
   ['get', '/api/v2/budgets/{budgetId}/reference-template/preview'],
   ['post', '/api/v2/budgets/{budgetId}/reference-template/apply'],
   ['post', '/api/v2/budgets/{budgetId}/onboarding/no-mandatory-plans'],
+  ['get', '/api/v2/budgets/{budgetId}/expense-period-context'],
   ['get', '/api/v2/budgets/{budgetId}/envelopes'],
   ['post', '/api/v2/budgets/{budgetId}/envelopes'],
   ['get', '/api/v2/budgets/{budgetId}/envelopes/{envelopeId}'],
@@ -72,6 +73,7 @@ const EXPECTED_V2: Array<[Method, string]> = [
   ['patch', '/api/v2/budgets/{budgetId}/assignments/{assignmentId}'],
   ['delete', '/api/v2/budgets/{budgetId}/assignments/{assignmentId}'],
   ['post', '/api/v2/budgets/{budgetId}/movements'],
+  ['post', '/api/v2/budgets/{budgetId}/movements/preview'],
   ['post', '/api/v2/budgets/{budgetId}/funding/preview'],
   ['post', '/api/v2/budgets/{budgetId}/funding/confirm'],
   ['put', '/api/v2/budgets/{budgetId}/income-category-suggestion'],
@@ -119,6 +121,7 @@ const PREVIEW_ONLY = new Set([
   'patch /api/v2/budgets/{budgetId}/model',
   'post /api/v2/budgets/{budgetId}/cycle-change/preview',
   'post /api/v2/budgets/{budgetId}/funding/preview',
+  'post /api/v2/budgets/{budgetId}/movements/preview',
   // Not a preview, but also writes no financial record: a monotonic "seen" marker needs no key.
   'post /api/v2/budgets/{budgetId}/activity/seen',
 ]);
@@ -466,6 +469,7 @@ describe('v2 OpenAPI contract (P06)', () => {
         'current',
         'endsOn',
         'fundedMinor',
+        'matchesSlot',
         'periodId',
         'spentMinor',
         'startsOn',

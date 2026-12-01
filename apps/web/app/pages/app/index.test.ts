@@ -40,6 +40,7 @@ const v2Api = vi.hoisted(() => ({
   getDashboard: vi.fn(),
   listTransactions: vi.fn(),
   move: vi.fn(),
+  previewMove: vi.fn(),
   listEnvelopes: vi.fn(),
   confirmPeriodTarget: vi.fn(),
   rejectPeriodTarget: vi.fn(),
@@ -310,12 +311,27 @@ describe('dashboard page', () => {
     v2Api.getDashboard.mockResolvedValueOnce({ ...dashboardV2, warnings: [leftoverWarning] });
     v2Api.getDashboard.mockResolvedValue(dashboardV2);
     v2Api.move.mockResolvedValue({ movementId: 'm1' });
+    v2Api.previewMove.mockResolvedValue({
+      amountMinor: '1000000',
+      sourceRemainingMinor: '0',
+      sourcePeriod: { start: '2026-09-10', end: '2026-09-24' },
+      destinationPeriod: null,
+    });
     const wrapper = mount(DashboardPage, { global: { stubs } });
     await flushPromises();
     const initialReads = v2Api.getDashboard.mock.calls.length;
 
     await wrapper.get('[data-testid="action-menu-trigger"]').trigger('click');
     await wrapper.get('[data-action="leftover-free"]').trigger('click');
+    await flushPromises();
+    expect(v2Api.previewMove).toHaveBeenCalledWith('budget-id', {
+      sourceEnvelopeId: 'env-current',
+      sourcePeriodId: 'period-old',
+      destinationEnvelopeId: null,
+      amount: '10000.00',
+    });
+    expect(wrapper.find('[data-testid="move-preview"]').exists()).toBe(true);
+    expect(v2Api.getDashboard).toHaveBeenCalledTimes(initialReads);
     expect(v2Api.move).not.toHaveBeenCalled();
     await wrapper.get('[data-testid="leftover-confirm"]').trigger('click');
     await flushPromises();

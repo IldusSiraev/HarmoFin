@@ -10,6 +10,7 @@ import {
   createOperationEditForm,
   toUpdateTransactionV2Input,
 } from '../../composables/useOperationForm.js';
+import ExpensePeriodHint from './ExpensePeriodHint.vue';
 import FinanceMoneyInput from '../finance/FinanceMoneyInput.vue';
 import UiButton from '../ui/Button.vue';
 import UiDatePicker from '../ui/DatePicker.vue';
@@ -22,6 +23,7 @@ defineOptions({ name: 'OperationForm' });
 // fields the PATCH accepts are offered; the form emits just what changed.
 const props = withDefaults(
   defineProps<{
+    budgetId?: string | undefined;
     current: TransactionJournalV2Item;
     accounts: ReadonlyArray<{ value: string; label: string }>;
     categories: ReadonlyArray<CategoryDto>;
@@ -32,7 +34,7 @@ const props = withDefaults(
     formError?: string;
     pending?: boolean;
   }>(),
-  { errors: () => ({}), formError: '', pending: false },
+  { errors: () => ({}), formError: '', pending: false, budgetId: undefined },
 );
 
 const emit = defineEmits<{
@@ -114,6 +116,13 @@ function submit() {
       label="Конверт"
       :options="envelopeOptions"
       :error="errors.envelopeId"
+    />
+    <ExpensePeriodHint
+      v-if="isExpense && budgetId"
+      :budget-id="budgetId"
+      :date="form.occurredOn"
+      :envelope-id="form.envelopeId"
+      @select="form.envelopeId = $event"
     />
     <UiInput v-model="form.comment" name="comment" label="Комментарий" :error="errors.comment" />
 

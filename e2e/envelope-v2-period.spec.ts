@@ -153,13 +153,27 @@ for (const [label, viewport, theme] of [
         await dashboardReady(page);
         await expect(row).toBeVisible();
 
-        // 2. Known gap (S02): "В следующий период" is disabled in the UI.
+        // 2. Moving into the current period is actionable, but the preview
+        // must not move anything until confirmation. Cancel preserves the fixture.
         await openLeftoverMenu(row);
-        await expect(page.getByRole('menuitem', { name: /В следующий период/ })).toHaveAttribute(
-          'aria-disabled',
-          'true',
+        const currentAction = page.getByRole('menuitem', { name: 'В текущий период' });
+        await expect(currentAction).not.toHaveAttribute('aria-disabled', 'true');
+        await currentAction.click();
+        await expect(page.getByTestId('move-preview')).toBeVisible();
+        await expect(page.getByTestId('move-preview')).toContainText(
+          'После переноса в исходном периоде останется:',
         );
+        expect(writes.some((request) => /\/movements$/.test(request))).toBe(false);
+        const previewed = await getJson<Dashboard>(page, `${base}/dashboard`);
+        expect(previewed.warnings.map((item) => item.code)).toContain('PERIOD_LEFTOVER');
+        expect(previewed.cashMinor).toBe(withLeftover.cashMinor);
+        expect(previewed.currentBalanceMinor).toBe(withLeftover.currentBalanceMinor);
+        await page.getByTestId('leftover-cancel').click();
+        await expect(page.getByTestId('leftover-amount')).toBeHidden();
+        await expect(row).toBeVisible();
+        await openLeftoverMenu(row);
         await page.getByRole('menuitem', { name: 'Вернуть в свободные' }).click();
+        await expect(page.getByTestId('move-preview')).toBeVisible();
         const amount = page.getByTestId('leftover-amount');
         await expect(amount).toHaveValue('12000.00');
         await amount.fill('abc');
@@ -168,6 +182,8 @@ for (const [label, viewport, theme] of [
           'Введите сумму числом',
         );
         await amount.fill('12000.00');
+        await expect(page.getByTestId('move-preview')).toBeVisible();
+        expect(writes.some((request) => /\/movements$/.test(request))).toBe(false);
         await tabTo(page, page.getByTestId('leftover-confirm'));
         await expectVisibleFocus(page.getByTestId('leftover-confirm'));
         await page.keyboard.press('Enter');

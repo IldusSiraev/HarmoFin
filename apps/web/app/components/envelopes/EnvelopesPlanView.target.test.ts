@@ -78,6 +78,15 @@ function dashboard(start: string, periodId: string | null, assigned: Array<[stri
   };
 }
 
+function targetList(start: string, id: string | null) {
+  return {
+    items: ['env-a', 'env-b'].map((key) => ({
+      ...envelope(key, key),
+      targetPeriod: key === id ? { start, end: start } : null,
+    })),
+  };
+}
+
 const TargetStub = defineComponent({
   name: 'PeriodTargetDialog',
   props: {
@@ -96,11 +105,14 @@ const TargetStub = defineComponent({
               'data-testid': 'target-stub',
               'data-envelope': (props.envelope as { id: string } | null)?.id,
               'data-period': props.periodStart ?? 'null',
+              'data-target':
+                (props.envelope as { targetPeriod?: { targetMinor?: string } } | null)?.targetPeriod
+                  ?.targetMinor ?? 'null',
             },
             [
               h('button', {
                 'data-testid': 'stub-changed',
-                onClick: () => emit('changed', 'Цель текущего периода изменена.'),
+                onClick: () => emit('changed', 'Цель периода изменена.'),
               }),
             ],
           )
@@ -225,7 +237,7 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
   });
 
   it('«Изменить цель периода» открывает диалог цели с периодом из дашборда', async () => {
-    mocks.v2.getDashboard.mockResolvedValue(dashboard('2026-10-01', 'p1', [['env-a', 'p1']]));
+    mocks.v2.listEnvelopes.mockResolvedValue(targetList('2026-10-01', 'env-a'));
     const wrapper = await mountView();
     await openDetails(wrapper, 'env-a');
     (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
@@ -233,12 +245,12 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
     const stub = wrapper.find('[data-testid="target-stub"]');
     expect(stub.attributes('data-envelope')).toBe('env-a');
     expect(stub.attributes('data-period')).toBe('2026-10-01');
-    expect(mocks.v2.getDashboard).toHaveBeenCalledWith(BUDGET);
+    expect(mocks.v2.listEnvelopes).toHaveBeenCalledWith(BUDGET);
   });
 
   it('если дашборд недоступен, диалог цели открывается без периода', async () => {
-    mocks.v2.getDashboard.mockRejectedValue(new Error('down'));
     const wrapper = await mountView();
+    mocks.v2.listEnvelopes.mockRejectedValue(new Error('down'));
     await openDetails(wrapper, 'env-a');
     (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
     await flushPromises();
@@ -248,7 +260,7 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
   });
 
   it('период чужого конверта не передаётся', async () => {
-    mocks.v2.getDashboard.mockResolvedValue(dashboard('2026-10-01', 'p1', [['env-b', 'p1']]));
+    mocks.v2.listEnvelopes.mockResolvedValue(targetList('2026-10-01', 'env-b'));
     const wrapper = await mountView();
     await openDetails(wrapper, 'env-a');
     (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
@@ -260,8 +272,8 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
     let releaseA: (value: unknown) => void = () => undefined;
     let releaseB: (value: unknown) => void = () => undefined;
     // The first read is the page summary loaded together with the list.
-    mocks.v2.getDashboard
-      .mockResolvedValueOnce(dashboard('2026-10-01', null, []))
+    mocks.v2.listEnvelopes
+      .mockResolvedValueOnce(targetList('2026-10-01', null))
       .mockImplementationOnce(() => new Promise((resolve) => (releaseA = resolve)))
       .mockImplementationOnce(() => new Promise((resolve) => (releaseB = resolve)));
     const wrapper = await mountView();
@@ -274,11 +286,11 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
     await openDetails(wrapper, 'env-b');
     (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
     await flushPromises();
-    releaseA(dashboard('2026-09-01', 'p0', [['env-a', 'p0']]));
+    releaseA(targetList('2026-09-01', 'env-a'));
     await flushPromises();
     expect(wrapper.find('[data-testid="target-stub"]').exists()).toBe(false);
 
-    releaseB(dashboard('2026-10-01', 'p1', [['env-b', 'p1']]));
+    releaseB(targetList('2026-10-01', 'env-b'));
     await flushPromises();
     const stub = wrapper.find('[data-testid="target-stub"]');
     expect(stub.attributes('data-envelope')).toBe('env-b');
@@ -286,7 +298,7 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
   });
 
   it('после изменения цели диалог закрывается, список перечитывается', async () => {
-    mocks.v2.getDashboard.mockResolvedValue(dashboard('2026-10-01', 'p1', [['env-a', 'p1']]));
+    mocks.v2.listEnvelopes.mockResolvedValue(targetList('2026-10-01', 'env-a'));
     const wrapper = await mountView();
     await openDetails(wrapper, 'env-a');
     (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
@@ -300,6 +312,27 @@ describe('EnvelopesPlanView: правила и цель периода', () => {
     expect(wrapper.find('[data-testid="target-stub"]').exists()).toBe(false);
     expect(mocks.v2.listEnvelopes.mock.calls.length).toBe(before + 1);
     expect(mocks.v2.getDashboard.mock.calls.length).toBe(dashboardBefore + 1);
-    expect(document.body.textContent).toContain('Цель текущего периода изменена.');
+    expect(document.body.textContent).toContain('Цель периода изменена.');
   });
+});
+
+it('passes fresh persisted metadata to the target dialog instead of the earlier listed envelope', async () => {
+  const wrapper = await mountView();
+  mocks.v2.listEnvelopes.mockResolvedValue({
+    items: [
+      {
+        ...envelope('env-a', 'Продукты'),
+        targetPeriod: {
+          start: '2026-11-25',
+          end: '2026-12-09',
+          targetMinor: '6000000',
+          targetStatus: 'CONFIRMED',
+        },
+      },
+    ],
+  });
+  await openDetails(wrapper, 'env-a');
+  (document.querySelector('[data-testid="plan-dialog-target"]') as HTMLButtonElement).click();
+  await flushPromises();
+  expect(wrapper.get('[data-testid="target-stub"]').attributes('data-target')).toBe('6000000');
 });
