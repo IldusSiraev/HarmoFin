@@ -8,6 +8,12 @@ enableAutoUnmount(afterEach);
 
 const v2Api = vi.hoisted(() => ({
   move: vi.fn(),
+  previewMove: vi.fn().mockResolvedValue({
+    amountMinor: '1000000',
+    sourceRemainingMinor: '0',
+    sourcePeriod: { start: '2026-11-10', end: '2026-11-24' },
+    destinationPeriod: { start: '2026-11-25', end: '2026-12-09' },
+  }),
   listEnvelopes: vi.fn(),
   confirmPeriodTarget: vi.fn(),
   rejectPeriodTarget: vi.fn(),
@@ -290,15 +296,10 @@ describe('PeriodDecisionCard', () => {
     expect(wrapper.emitted('focus-fallback')).toHaveLength(1);
   });
 
-  it('does not guess the next period: that action is unavailable', async () => {
+  it('объясняет отсутствие текущего периода после загрузки конвертов', async () => {
     const wrapper = mountCard([leftover]);
-    await wrapper.get('[data-testid="action-menu-trigger"]').trigger('click');
-
-    const next = wrapper.get('[data-action="leftover-next"]');
-    expect(next.attributes('aria-disabled')).toBe('true');
-    expect(next.text()).toContain('период ещё не создан');
-    await next.trigger('click');
-    expect(wrapper.find('[data-testid="modal"]').exists()).toBe(false);
+    await chooseAction(wrapper, 'leftover-next');
+    expect(wrapper.text()).toContain('Подходящего конверта нет');
     expect(v2Api.move).not.toHaveBeenCalled();
   });
 
@@ -417,4 +418,51 @@ describe('PeriodDecisionCard', () => {
     const wrapper = mountCard([]);
     expect(wrapper.find('[data-testid="period-decision-card"]').exists()).toBe(false);
   });
+});
+
+it('переносит остаток в серверный текущий период после подтверждения', async () => {
+  vi.clearAllMocks();
+  v2Api.move.mockResolvedValue({ movementId: 'm1' });
+  v2Api.listEnvelopes.mockResolvedValue({
+    items: [
+      {
+        ...envelope('env-second', 'Второй период', 'CURRENT_EXPENSES'),
+        periods: [
+          { periodId: 'historical', startsOn: '2026-11-10', current: false },
+          { periodId: 'period-new', startsOn: '2026-11-25', current: true },
+        ],
+      },
+    ],
+  });
+  const wrapper = mountCard([leftover]);
+  await chooseAction(wrapper, 'leftover-next');
+  expect(v2Api.move).not.toHaveBeenCalled();
+  await wrapper.get('[data-testid="leftover-confirm"]').trigger('click');
+  await flushPromises();
+  expect(v2Api.move.mock.calls[0]?.[1]).toEqual({
+    sourceEnvelopeId: 'env-current',
+    sourcePeriodId: 'period-old',
+    destinationEnvelopeId: 'env-second',
+    destinationPeriodId: 'period-new',
+    amount: '10000.00',
+  });
+});
+
+it('не переносит остаток в устаревший период после смены периода страницы', async () => {
+  vi.clearAllMocks();
+  v2Api.listEnvelopes.mockResolvedValue({
+    items: [
+      {
+        ...envelope('env-second', 'Второй период', 'CURRENT_EXPENSES'),
+        periods: [{ periodId: 'period-new', current: true }],
+      },
+    ],
+  });
+  const wrapper = mountCard([leftover]);
+  await chooseAction(wrapper, 'leftover-next');
+  await wrapper.setProps({ periodId: 'another-period' });
+  await wrapper.get('[data-testid="leftover-confirm"]').trigger('click');
+  await flushPromises();
+  expect(v2Api.move).not.toHaveBeenCalled();
+  expect(wrapper.text()).toContain('Текущий период изменился');
 });

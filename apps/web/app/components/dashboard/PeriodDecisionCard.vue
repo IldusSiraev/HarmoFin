@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
-import { AlertTriangle, Ban, CalendarClock, Info } from '@lucide/vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { AlertTriangle, CalendarClock, Info } from '@lucide/vue';
 
 import FinanceMoney from '../finance/FinanceMoney.vue';
 import UiActionMenu from '../ui/ActionMenu.vue';
@@ -11,6 +11,7 @@ import {
   type EnvelopePlanDto,
   useEnvelopePlanV2,
 } from '../../composables/useEnvelopePlanV2.js';
+import { periodRangeText } from '../envelopes/envelope-plan-kind.js';
 import { v2ErrorMessage } from '../../composables/useV2Error.js';
 
 defineOptions({ name: 'PeriodDecisionCard' });
@@ -21,7 +22,7 @@ defineOptions({ name: 'PeriodDecisionCard' });
 // confirms it in the panel. No arithmetic on money happens in the browser.
 
 type Warning = DashboardV2Response['warnings'][number];
-type Kind = 'FREE' | 'SAVINGS_GOAL' | 'MANDATORY_EXPENSES';
+type Kind = 'FREE' | 'SAVINGS_GOAL' | 'MANDATORY_EXPENSES' | 'CURRENT_EXPENSES';
 
 const props = defineProps<{
   budgetId: string;
@@ -127,6 +128,7 @@ const envelopesLoading = ref(false);
 const envelopesError = ref('');
 
 const KIND_LABELS: Record<Kind, string> = {
+  CURRENT_EXPENSES: 'В текущий период',
   FREE: 'Вернуть в свободные',
   SAVINGS_GOAL: 'В накопления',
   MANDATORY_EXPENSES: 'В обязательные',
@@ -139,9 +141,67 @@ const candidates = computed(() => {
     (item) =>
       item.envelopeType === current.kind &&
       item.archivedAt === null &&
-      item.id !== current.warning.envelopeId,
+      (current.kind === 'CURRENT_EXPENSES'
+        ? (item.periods ?? []).some(
+            (period) =>
+              period.current &&
+              period.periodId === props.periodId &&
+              period.periodId !== current.warning.periodId,
+          )
+        : item.id !== current.warning.envelopeId),
   );
 });
+
+const preview = ref<Awaited<ReturnType<typeof planV2.previewMove>> | null>(null);
+const previewError = ref('');
+let previewFingerprint = '';
+const separateDeficits = computed(() =>
+  (envelopes.value?.find((e) => e.id === sheet.value?.warning.envelopeId)?.periods ?? []).filter(
+    (p) => p.periodId !== sheet.value?.warning.periodId && p.balanceMinor.startsWith('-'),
+  ),
+);
+let previewSeq = 0;
+watch(
+  () => [sheet.value, destinationId.value, amount.value, props.periodId],
+  async () => {
+    const seq = ++previewSeq;
+    preview.value = null;
+    previewFingerprint = '';
+    previewError.value = '';
+    const current = sheet.value;
+    if (
+      !current ||
+      !AMOUNT_PATTERN.test(amount.value.trim()) ||
+      (current.kind !== 'FREE' && !destinationId.value)
+    )
+      return;
+    const destinationPeriodId =
+      current.kind === 'CURRENT_EXPENSES'
+        ? candidates.value
+            .find((e) => e.id === destinationId.value)
+            ?.periods?.find((p) => p.current && p.periodId === props.periodId)?.periodId
+        : undefined;
+    if (current.kind === 'CURRENT_EXPENSES' && !destinationPeriodId) return;
+    try {
+      const request = {
+        sourceEnvelopeId: current.warning.envelopeId!,
+        sourcePeriodId: current.warning.periodId!,
+        destinationEnvelopeId: current.kind === 'FREE' ? null : destinationId.value,
+        ...(destinationPeriodId ? { destinationPeriodId } : {}),
+        amount: amount.value.trim().replace(',', '.'),
+      };
+      const result = await planV2.previewMove(props.budgetId, request);
+      if (seq === previewSeq) {
+        preview.value = result;
+        previewFingerprint = JSON.stringify(request);
+      }
+    } catch {
+      if (seq === previewSeq)
+        previewError.value =
+          'Не удалось проверить результат переноса. Измените сумму или откройте окно заново.';
+    }
+  },
+);
 
 // Minor-units string -> decimal text for the input ("1000000" -> "10000.00").
 function toDecimalText(minor: string): string {
@@ -172,7 +232,7 @@ async function openSheet(warning: Warning, kind: Kind): Promise<void> {
   destinationId.value = null;
   destinationError.value = '';
   if (kind !== 'FREE') {
-    if (envelopes.value === null) await loadEnvelopes();
+    if (kind === 'CURRENT_EXPENSES' || envelopes.value === null) await loadEnvelopes();
     else if (candidates.value.length === 1) destinationId.value = candidates.value[0]!.id;
   }
 }
@@ -227,12 +287,32 @@ async function confirmMove(): Promise<void> {
     return;
   }
   destinationError.value = '';
+  const destinationPeriodId =
+    current.kind === 'CURRENT_EXPENSES'
+      ? candidates.value
+          .find((item) => item.id === destinationId.value)
+          ?.periods?.find((period) => period.current && period.periodId === props.periodId)
+          ?.periodId
+      : undefined;
+  if (current.kind === 'CURRENT_EXPENSES' && !destinationPeriodId) {
+    destinationError.value = 'Текущий период изменился. Закройте окно и повторите попытку.';
+    return;
+  }
+  if (!preview.value) {
+    moveError.value = 'Дождитесь проверки результата переноса.';
+    return;
+  }
   const body = {
     sourceEnvelopeId: current.warning.envelopeId as string,
     sourcePeriodId: current.warning.periodId as string,
     destinationEnvelopeId: current.kind === 'FREE' ? null : destinationId.value,
+    ...(destinationPeriodId ? { destinationPeriodId } : {}),
     amount: text.replace(',', '.'),
   };
+  if (previewFingerprint !== JSON.stringify(body)) {
+    moveError.value = 'Дождитесь проверки результата переноса.';
+    return;
+  }
   pending.value = true;
   moveError.value = '';
   try {
@@ -330,15 +410,10 @@ defineExpose({ confirmMove, decideTarget });
         <button
           type="button"
           role="menuitem"
-          aria-disabled="true"
-          class="period-decision__item--disabled"
           data-action="leftover-next"
+          @click="openSheet(warning, 'CURRENT_EXPENSES')"
         >
-          <span class="period-decision__item-title">
-            <Ban :size="14" aria-hidden="true" />
-            В следующий период
-          </span>
-          <span class="period-decision__muted">Недоступно: период ещё не создан</span>
+          В текущий период
         </button>
         <button
           type="button"
@@ -464,6 +539,39 @@ defineExpose({ confirmMove, decideTarget });
           </p>
         </div>
 
+        <div v-if="preview" role="note" data-testid="move-preview">
+          <p>
+            Откуда: {{ sourceName(sheet.warning) }}
+            <template v-if="preview.sourcePeriod"
+              >·
+              {{ periodRangeText(preview.sourcePeriod.start, preview.sourcePeriod.end) }}</template
+            >
+          </p>
+          <p>
+            Куда: {{ destinationName }}
+            <template v-if="preview.destinationPeriod"
+              >·
+              {{
+                periodRangeText(preview.destinationPeriod.start, preview.destinationPeriod.end)
+              }}</template
+            >
+          </p>
+          <p>
+            Сумма переноса:
+            <FinanceMoney :minor-units="preview.amountMinor" currency="RUB" :scale="2" />
+          </p>
+          <p v-for="deficit in separateDeficits" :key="deficit.periodId">
+            Отдельный перерасход {{ periodRangeText(deficit.startsOn, deficit.endsOn) }}:
+            <FinanceMoney :minor-units="deficit.balanceMinor" currency="RUB" :scale="2" /> — не
+            изменится.
+          </p>
+          <p>
+            После переноса в исходном периоде останется:
+            <FinanceMoney :minor-units="preview.sourceRemainingMinor" currency="RUB" :scale="2" />
+          </p>
+          <p>Расходы и дефициты других периодов не изменятся. Проверка не сохраняет перенос.</p>
+        </div>
+        <p v-if="previewError" role="alert">{{ previewError }}</p>
         <p
           v-if="moveError"
           class="period-decision__error"

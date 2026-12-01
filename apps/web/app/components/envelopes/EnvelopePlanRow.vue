@@ -5,10 +5,13 @@ import { AlertOctagon, AlertTriangle, Info } from '@lucide/vue';
 import FinanceMoney from '../finance/FinanceMoney.vue';
 import { formatMinorUnits } from '../finance/money-format.js';
 import UiListRow from '../ui/ListRow.vue';
+import UiMoreLink from '../ui/MoreLink.vue';
 import UiProgress from '../ui/Progress.vue';
 import UiStatus from '../ui/Status.vue';
 import { progressPercent } from '../ui/progress-percent.js';
 import type { EnvelopePlanDto } from '../../composables/useEnvelopePlanV2.js';
+import { primaryPeriod, periodOperationsLink } from './period-balance-clarity.js';
+import EnvelopePeriodBalances from './EnvelopePeriodBalances.vue';
 import EnvelopeTypeIcon from './EnvelopeTypeIcon.vue';
 import {
   type PlanBadge,
@@ -17,6 +20,7 @@ import {
   decimalToMinor,
   envelopeCaption,
   planBadge,
+  periodRangeText,
 } from './envelope-plan-kind.js';
 
 defineOptions({ name: 'EnvelopePlanRow' });
@@ -41,6 +45,11 @@ const targetMinor = computed(() =>
     ? null
     : decimalToMinor(props.envelope.targetAmountMinor),
 );
+const periodLinks = computed(() =>
+  (props.envelope.periods ?? []).filter(
+    (p) => p.periodId !== primaryPeriod(props.envelope)?.periodId,
+  ),
+);
 const caption = computed(() => envelopeCaption(props.envelope));
 const factsText = computed(
   () =>
@@ -51,7 +60,11 @@ const overspent = computed(() => balanceSign(props.envelope.balanceMinor) === 'n
 // Landing/demo pass no badge: fall back to the overspent badge so the status
 // still shows as text. An explicit null means "no badge".
 const shownBadge = computed(() =>
-  props.badge === undefined ? planBadge(props.envelope, null) : props.badge,
+  props.envelope.periodSlot
+    ? null
+    : props.badge === undefined
+      ? planBadge(props.envelope, null)
+      : props.badge,
 );
 const hasSide = computed(() => Boolean(props.progress || shownBadge.value || props.highlight));
 
@@ -69,14 +82,17 @@ function money(minor: string): string {
 
 const rowLabel = computed(() => {
   const e = props.envelope;
+  const period = e.periodSlot ? primaryPeriod(e) : null;
   const parts = [
     `Открыть конверт «${e.name}»`,
     `отложено ${money(e.fundedMinor)}`,
     `потрачено ${money(e.spentMinor)}`,
-    `осталось ${money(e.balanceMinor)}`,
+    e.periodSlot
+      ? `остаток ${period ? periodRangeText(period.startsOn, period.endsOn) : 'по всем периодам'}: ${money(period?.balanceMinor ?? e.balanceMinor)}`
+      : `осталось ${money(e.balanceMinor)}`,
   ];
   const badge = shownBadge.value;
-  if (overspent.value && badge?.tone !== 'danger') parts.push('перерасход');
+  if (!e.periodSlot && overspent.value && badge?.tone !== 'danger') parts.push('перерасход');
   if (targetMinor.value !== null) parts.push(`цель ${money(targetMinor.value)}`);
   if (props.progress) parts.push(progressAria.value);
   if (badge) parts.push(badge.text);
@@ -87,84 +103,129 @@ const rowLabel = computed(() => {
 </script>
 
 <template>
-  <UiListRow class="plan-row" :label="rowLabel" @select="$emit('select')">
-    <template #leading><EnvelopeTypeIcon :envelope-type="envelope.envelopeType" /></template>
+  <div class="plan-row">
+    <UiListRow class="plan-row__main" :label="rowLabel" @select="$emit('select')">
+      <template #leading><EnvelopeTypeIcon :envelope-type="envelope.envelopeType" /></template>
 
-    <span class="plan-row__body">
-      <span class="plan-row__grid" :class="{ 'plan-row__grid--side': hasSide }">
-        <span class="plan-row__identity">
-          <span class="plan-row__title">{{ envelope.name }}</span>
-          <span
-            v-if="ownerCaption"
-            class="plan-row__muted plan-row__owner"
-            data-testid="plan-row-owner"
-            >{{ ownerCaption }}</span
-          >
-          <span
-            v-if="caption.targetMinor !== null"
-            class="plan-row__muted"
-            data-testid="plan-row-scope"
-          >
-            Цель <span data-testid="plan-row-target">{{ money(caption.targetMinor) }}</span>
-          </span>
-          <span v-else class="plan-row__muted" data-testid="plan-row-scope">{{
-            caption.text
-          }}</span>
-          <UiStatus v-if="envelope.archivedAt" label="В архиве" tone="neutral" />
-        </span>
-
-        <span class="plan-row__amount">
-          <span class="plan-row__label">Осталось</span>
-          <FinanceMoney
-            class="plan-row__balance"
-            :minor-units="envelope.balanceMinor"
-            currency="RUB"
-            :scale="2"
-          />
-          <span class="plan-row__muted">{{ factsText }}</span>
-        </span>
-
-        <span v-if="hasSide" class="plan-row__progress">
-          <template v-if="progress">
-            <span class="plan-row__progress-head">
-              <span>{{ progress.label }}</span>
-              <span class="plan-row__percent">{{ percentText }}</span>
+      <span class="plan-row__body">
+        <span class="plan-row__grid" :class="{ 'plan-row__grid--side': hasSide }">
+          <span class="plan-row__identity">
+            <span class="plan-row__title">{{ envelope.name }}</span>
+            <span
+              v-if="ownerCaption"
+              class="plan-row__muted plan-row__owner"
+              data-testid="plan-row-owner"
+              >{{ ownerCaption }}</span
+            >
+            <span
+              v-if="caption.targetMinor !== null"
+              class="plan-row__muted"
+              data-testid="plan-row-scope"
+            >
+              Цель <span data-testid="plan-row-target">{{ money(caption.targetMinor) }}</span>
             </span>
-            <UiProgress
-              :value="progress.value"
-              :max="progress.max"
-              :label="progressAria"
-              :tone="progress.tone"
-            />
-          </template>
-          <span
-            v-if="shownBadge"
-            class="plan-row__badge"
-            :class="`plan-row__badge--${shownBadge.tone}`"
-            data-testid="plan-row-badge"
-          >
-            <AlertTriangle v-if="shownBadge.tone === 'warning'" :size="14" aria-hidden="true" />
-            <AlertOctagon v-else :size="14" aria-hidden="true" />
-            {{ shownBadge.text }}
+            <span v-else class="plan-row__muted" data-testid="plan-row-scope">{{
+              caption.text
+            }}</span>
+            <UiStatus v-if="envelope.archivedAt" label="В архиве" tone="neutral" />
           </span>
-          <span
-            v-else-if="highlight"
-            class="plan-row__badge plan-row__badge--warning"
-            data-testid="plan-row-highlight"
-          >
-            <Info :size="14" aria-hidden="true" />
-            {{ highlight }}
+
+          <EnvelopePeriodBalances
+            v-if="envelope.periodSlot"
+            :envelope="envelope"
+            :show-links="false"
+          />
+          <span v-else class="plan-row__amount">
+            <span class="plan-row__label">Осталось</span>
+            <FinanceMoney
+              class="plan-row__balance"
+              :minor-units="envelope.balanceMinor"
+              currency="RUB"
+              :scale="2"
+            />
+            <span class="plan-row__muted">{{ factsText }}</span>
+          </span>
+
+          <span v-if="hasSide" class="plan-row__progress">
+            <template v-if="progress">
+              <span class="plan-row__progress-head">
+                <span>{{ progress.label }}</span>
+                <span class="plan-row__percent">{{ percentText }}</span>
+              </span>
+              <UiProgress
+                :value="progress.value"
+                :max="progress.max"
+                :label="progressAria"
+                :tone="progress.tone"
+              />
+            </template>
+            <span
+              v-if="shownBadge"
+              class="plan-row__badge"
+              :class="`plan-row__badge--${shownBadge.tone}`"
+              data-testid="plan-row-badge"
+            >
+              <AlertTriangle v-if="shownBadge.tone === 'warning'" :size="14" aria-hidden="true" />
+              <AlertOctagon v-else :size="14" aria-hidden="true" />
+              {{ shownBadge.text }}
+            </span>
+            <span
+              v-else-if="highlight"
+              class="plan-row__badge plan-row__badge--warning"
+              data-testid="plan-row-highlight"
+            >
+              <Info :size="14" aria-hidden="true" />
+              {{ highlight }}
+            </span>
           </span>
         </span>
       </span>
-    </span>
 
-    <template v-if="$slots.actions" #actions><slot name="actions" /></template>
-  </UiListRow>
+      <template v-if="$slots.actions" #actions><slot name="actions" /></template>
+    </UiListRow>
+    <nav
+      v-if="periodLinks.length"
+      class="plan-row__period-links"
+      aria-label="Покупки по периодам конверта"
+    >
+      <UiMoreLink
+        v-for="period in periodLinks"
+        :key="period.periodId"
+        :to="periodOperationsLink(envelope.id, period)"
+        class="plan-row__period-link"
+      >
+        <span class="plan-row__period-link-text"
+          >Посмотреть покупки · {{ periodRangeText(period.startsOn, period.endsOn) }}</span
+        >
+      </UiMoreLink>
+    </nav>
+  </div>
 </template>
 
 <style scoped>
+.plan-row__period-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: var(--hf-space-3);
+}
+.plan-row__period-link.ui-more-link {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+  white-space: normal;
+}
+.plan-row__period-link-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-row__period-link :deep(svg) {
+  flex-shrink: 0;
+}
 .plan-row {
+  min-width: 0;
   padding: var(--hf-space-3) var(--hf-space-2);
   border: 1px solid var(--hf-color-border);
   border-radius: var(--hf-card-radius);

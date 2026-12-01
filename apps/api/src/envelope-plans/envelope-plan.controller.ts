@@ -41,6 +41,8 @@ import {
   type ReviseAssignmentInput,
 } from './assignment.schemas.js';
 import {
+  ExpensePeriodContextResponse,
+  MovementPreviewResponse,
   CreateAssignmentRequest,
   CreateEnvelopeRequest,
   EnvelopeHistoryListResponse,
@@ -109,6 +111,27 @@ export class EnvelopePlanController {
     @Inject(FundingRulesBatchApplicationService)
     private readonly fundingRules: FundingRulesBatchApplicationService,
   ) {}
+
+  @Get('expense-period-context')
+  @ApiQuery({ name: 'date', required: true, type: String, format: 'date' })
+  @ApiOkResponse({ type: ExpensePeriodContextResponse })
+  @ApiResponse({ status: 400, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 401, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 404, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 409, type: ProblemDetailsResponse })
+  async expensePeriodContext(
+    @Param('budgetId') budgetId: string,
+    @Query('date') date: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ||
+      !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date
+    )
+      throw new BadRequestException({ code: 'VALIDATION_FAILED', detail: 'Некорректная дата.' });
+    return this.plans.periodContext(contextOf(request).userId, budgetId, date);
+  }
 
   @Get('envelopes')
   @ApiQuery({ name: 'ownerUserId', required: false, type: String, format: 'uuid' })
@@ -557,6 +580,23 @@ export class EnvelopePlanController {
     ).body;
   }
 
+  @Post('movements/preview')
+  @HttpCode(200)
+  @UseGuards(CsrfGuard)
+  @ApiBody({ type: MoveEnvelopeRequest })
+  @ApiOkResponse({ type: MovementPreviewResponse })
+  @ApiResponse({ status: 400, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 401, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 403, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 404, type: ProblemDetailsResponse })
+  @ApiResponse({ status: 409, type: ProblemDetailsResponse })
+  async previewMovement(
+    @Param('budgetId') budgetId: string,
+    @Body(new ZodValidationPipe(moveEnvelopeSchema)) input: MoveEnvelopeInput,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.movements.preview(contextOf(request).userId, budgetId, input);
+  }
   @Post('movements')
   @UseGuards(CsrfGuard)
   @ApiHeader(idempotencyHeader)

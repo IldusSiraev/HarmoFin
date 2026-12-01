@@ -23,6 +23,7 @@ import {
   toDirectTransferInput,
   type TransferFormModel,
 } from '../../composables/useTransferForm.js';
+import ExpensePeriodHint from '../operations/ExpensePeriodHint.vue';
 import OperationAmountField from '../operations/OperationAmountField.vue';
 import UiButton from '../ui/Button.vue';
 import UiDatePicker from '../ui/DatePicker.vue';
@@ -91,6 +92,14 @@ const oneTimeNameError = ref('');
 const popularCategories = ref<ReadonlyArray<PillOption>>([]);
 
 const api = useBudgetReferenceData();
+const envelopeOverridden = ref(false);
+function selectEnvelope(id: string) {
+  envelopeOverridden.value = true;
+  operation.envelopeId = id;
+}
+function recommendEnvelope(id: string) {
+  if (!envelopeOverridden.value) operation.envelopeId = id;
+}
 const { budgetId } = useOperationReferenceData();
 
 // The full category list can run to several dozen entries per type, which is
@@ -147,6 +156,7 @@ watch(
   () => props.open,
   (open) => {
     if (!open) return;
+    envelopeOverridden.value = false;
     lastSaved.value = null;
     activeType.value = props.initialType;
     categorySearch.value = '';
@@ -164,7 +174,8 @@ watch(
 // Reference data may arrive after the dialog opened; fill the default in then
 // unless an envelope is already chosen.
 watch(defaultEnvelopeId, (id) => {
-  if (props.open && operation.envelopeId === '') operation.envelopeId = id;
+  if (props.open && !envelopeOverridden.value && operation.envelopeId === '')
+    operation.envelopeId = id;
 });
 
 // What the last "save and add another" stored, shown inside the form: the
@@ -484,11 +495,20 @@ function submitOneTime(): void {
         </div>
         <UiPillSelect
           v-if="activeType === 'EXPENSE'"
-          v-model="operation.envelopeId"
+          :model-value="operation.envelopeId"
           name="envelope"
           label="Конверт"
           :options="envelopeOptions"
           :accent="accent"
+          @update:model-value="selectEnvelope"
+        />
+        <ExpensePeriodHint
+          v-if="activeType === 'EXPENSE'"
+          :budget-id="budgetId"
+          :date="operation.occurredOn"
+          :envelope-id="operation.envelopeId"
+          @recommend="recommendEnvelope"
+          @select="selectEnvelope"
         />
         <p v-if="mandatorySelected" class="entry-dialog__hint" data-testid="entry-mandatory-hint">
           Обязательные оплачиваются по плану, а не обычным расходом. Нажмите «Добавить разовый

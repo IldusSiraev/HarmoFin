@@ -189,3 +189,48 @@ describe('EnvelopePlanRow', () => {
     ).toBe(true);
   });
 });
+
+it('keeps the menu beside the selectable row and dated links in their own footer', () => {
+  const wrapper = mount(EnvelopePlanRow, {
+    props: {
+      envelope: {
+        ...base,
+        periodSlot: 'FIRST',
+        periods: [
+          {
+            periodId: 'own',
+            startsOn: '2026-11-10',
+            endsOn: '2026-11-24',
+            balanceMinor: '0',
+            fundedMinor: '100',
+            spentMinor: '100',
+            current: false,
+            matchesSlot: true,
+          },
+          {
+            periodId: 'other',
+            startsOn: '2026-11-25',
+            endsOn: '2026-12-09',
+            balanceMinor: '-24498',
+            fundedMinor: '0',
+            spentMinor: '24498',
+            current: false,
+            matchesSlot: false,
+          },
+        ],
+      },
+    },
+    slots: { actions: '<button data-testid="envelope-menu">Действия</button>' },
+    global: { stubs: { NuxtLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } } },
+  });
+  expect(wrapper.find('button a').exists()).toBe(false);
+  expect(wrapper.get('.ui-list-row__actions').find('[data-testid="envelope-menu"]').exists()).toBe(
+    true,
+  );
+  expect(wrapper.get('.ui-list-row__actions').find('a').exists()).toBe(false);
+  expect(
+    wrapper.get('.plan-row__period-links').find('[data-testid="envelope-menu"]').exists(),
+  ).toBe(false);
+  expect(wrapper.get('.plan-row__period-links').find('a').exists()).toBe(true);
+  expect(wrapper.find('a').attributes('href')).toContain('from=2026-11-25');
+});

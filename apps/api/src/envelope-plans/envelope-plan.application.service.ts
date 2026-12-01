@@ -13,6 +13,7 @@ import {
 import { findAccessActor, requireAccessActor } from '../common/policies/access-actor.repository.js';
 import { BudgetAccessPolicy } from '../common/policies/budget-access.policy.js';
 import { PlanModelPolicy } from '../common/plan-model/plan-model.policy.js';
+import { targetPeriodStateFor } from './target-period.js';
 import { periodSlotAlreadyAssigned } from '../common/reference-data/reference-data.errors.js';
 import { cycleAndPeriodAt } from '../cycles/cycle-settings-at.js';
 import { todayInTimezone } from '../cycles/cycle-period.domain.js';
@@ -46,6 +47,7 @@ type EnvelopePlanBody = {
   spentMinor: string;
   balanceMinor: string;
   archivedAt: string | null;
+  targetPeriod: Awaited<ReturnType<typeof targetPeriodStateFor>> | null;
   periods: EnvelopePeriodBody[];
   owner: PersonRef;
   canEdit: boolean;
@@ -59,6 +61,7 @@ type EnvelopePeriodBody = {
   spentMinor: string;
   balanceMinor: string;
   current: boolean;
+  matchesSlot: boolean;
 };
 
 type BalanceRow = {
@@ -475,6 +478,23 @@ export class EnvelopePlanApplicationService {
     });
   }
 
+  async periodContext(userId: string, budgetId: string, date: string) {
+    await this.planModelPolicy.requireModel(userId, budgetId, 2);
+    return this.prisma.$transaction(async (tx) => {
+      const settings = await this.repository.requireBudgetSettings(tx, budgetId);
+      const { period } = await cycleAndPeriodAt(tx, budgetId, date, settings);
+      const envelopes = await this.repository.listActivePeriodEnvelopes(tx, budgetId);
+      const envelope = envelopes.find((e) => e.periodSlot === period.id);
+      return {
+        start: period.start,
+        end: period.end,
+        envelopeId: envelope?.id ?? null,
+        envelopeName: envelope?.name ?? null,
+        periodEnvelopeIds: envelopes.map((e) => e.id),
+      };
+    });
+  }
+
   /** Envelope bodies with `owner` and `canEdit`, read together inside the caller's transaction. */
   private async bodies(
     tx: Prisma.TransactionClient,
@@ -492,11 +512,28 @@ export class EnvelopePlanApplicationService {
       ),
       findAccessActor(tx, workspaceId, userId),
     ]);
-    return envelopes.map((envelope) => ({
-      ...this.toBody(envelope, totals, periods),
-      owner: personRefOf(people, envelope.ownerUserId),
-      canEdit: actor !== null && this.access.canEditObject(actor, envelope),
-    }));
+    const settings = envelopes.length
+      ? await this.repository.requireBudgetSettings(tx, envelopes[0]!.budgetId)
+      : null;
+    const today = settings ? todayInTimezone(new Date(), settings.timezone) : null;
+    return Promise.all(
+      envelopes.map(async (envelope) => ({
+        ...this.toBody(envelope, totals, periods),
+        targetPeriod:
+          envelope.periodSlot && settings && today
+            ? await targetPeriodStateFor(
+                tx,
+                envelope.budgetId,
+                envelope.id,
+                envelope.periodSlot,
+                today,
+                settings,
+              )
+            : null,
+        owner: personRefOf(people, envelope.ownerUserId),
+        canEdit: actor !== null && this.access.canEditObject(actor, envelope),
+      })),
+    );
   }
 
   // Periods with money movement plus the current one, per envelope. The period
@@ -524,6 +561,9 @@ export class EnvelopePlanApplicationService {
       if (!row) continue;
       const startsOn = period.startsOn.toISOString().slice(0, 10);
       const endsOn = period.endsOn.toISOString().slice(0, 10);
+      const historicalSlot = (await cycleAndPeriodAt(tx, budgetId, startsOn, settings)).period.id;
+      const matchesSlot =
+        period.envelope.periodSlot === null || period.envelope.periodSlot === historicalSlot;
       const current =
         startsOn <= today &&
         today <= endsOn &&
@@ -538,6 +578,7 @@ export class EnvelopePlanApplicationService {
         spentMinor: formatMinorUnits(row.spent),
         balanceMinor: formatMinorUnits(row.balance),
         current,
+        matchesSlot,
       });
       result.set(period.envelopeId, list);
     }
@@ -563,7 +604,7 @@ export class EnvelopePlanApplicationService {
     envelope: Awaited<ReturnType<EnvelopePlanRepository['findEnvelope']>>,
     totals: Map<string, { funded: bigint; spent: bigint; balance: bigint }>,
     periods: Map<string, EnvelopePeriodBody[]>,
-  ): Omit<EnvelopePlanBody, 'owner' | 'canEdit'> {
+  ): Omit<EnvelopePlanBody, 'owner' | 'canEdit' | 'targetPeriod'> {
     const t = totals.get(envelope.id) ?? { funded: 0n, spent: 0n, balance: 0n };
     return {
       id: envelope.id,

@@ -1,6 +1,17 @@
-import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { mount, flushPromises } from '@vue/test-utils';
+import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../composables/useEnvelopePlanV2.js', () => ({
+  useEnvelopePlanV2: () => ({
+    expensePeriodContext: async () => ({
+      start: '2026-11-25',
+      end: '2026-12-09',
+      envelopeId: 'second',
+      envelopeName: 'Второй период',
+      periodEnvelopeIds: ['envelope-id', 'second'],
+    }),
+  }),
+}));
 import OperationForm from './OperationForm.vue';
 import type { TransactionJournalV2Item } from '../../composables/useEnvelopePlanV2.js';
 
@@ -135,4 +146,15 @@ describe('OperationForm (v2 edit)', () => {
 
     expect(wrapper.get('[data-action="save-operation"]').attributes('disabled')).toBeDefined();
   });
+});
+
+it('preserves the original expense envelope on load and date recommendations until explicit selection', async () => {
+  const wrapper = mountForm(expense, { budgetId: 'budget-id' });
+  await flushPromises();
+  expect(wrapper.text()).toContain('Выбран другой период');
+  wrapper.findComponent({ name: 'UiDatePicker' }).vm.$emit('update:modelValue', '2026-11-26');
+  await flushPromises();
+  await wrapper.find('form').trigger('submit');
+  expect(wrapper.emitted('submit')?.[0]?.[0]).toEqual({ occurredOn: '2026-11-26' });
+  wrapper.unmount();
 });

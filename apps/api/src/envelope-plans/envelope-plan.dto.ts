@@ -2,6 +2,50 @@ import { ApiProperty, ApiSchema } from '@nestjs/swagger';
 
 import { PersonRefResponse } from '../common/people/person-ref.dto.js';
 
+export class MovementPreviewResponse {
+  @ApiProperty({ type: () => EnvelopeTargetPeriodResponse, nullable: true })
+  sourcePeriod!: EnvelopeTargetPeriodResponse | null;
+  @ApiProperty({ type: () => EnvelopeTargetPeriodResponse, nullable: true })
+  destinationPeriod!: EnvelopeTargetPeriodResponse | null;
+  @ApiProperty({ type: String }) amountMinor!: string;
+  @ApiProperty({
+    type: String,
+    description:
+      'Остаток исходного периода после переноса, в копейках. Другие периоды не меняются.',
+  })
+  sourceRemainingMinor!: string;
+}
+export class ExpensePeriodContextResponse {
+  @ApiProperty({ type: String, format: 'date' }) start!: string;
+  @ApiProperty({ type: String, format: 'date' }) end!: string;
+  @ApiProperty({ type: String, nullable: true }) envelopeId!: string | null;
+  @ApiProperty({ type: String, nullable: true }) envelopeName!: string | null;
+  @ApiProperty({ type: [String] }) periodEnvelopeIds!: string[];
+}
+
+export class EnvelopeTargetPeriodResponse {
+  @ApiProperty({ type: String, format: 'date' })
+  start!: string;
+  @ApiProperty({ type: String, format: 'date' })
+  end!: string;
+}
+
+export class EnvelopeTargetStateResponse extends EnvelopeTargetPeriodResponse {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Сохранённая цель в целых копейках. null — цель не задана; правило будущих периодов не подставляется.',
+  })
+  targetMinor!: string | null;
+  @ApiProperty({
+    type: String,
+    enum: ['UNSET', 'DRAFT', 'CONFIRMED'],
+    description: 'DRAFT — предложение, CONFIRMED — сохранённая цель, UNSET — не задана.',
+  })
+  targetStatus!: 'UNSET' | 'DRAFT' | 'CONFIRMED';
+}
+
 export class EnvelopePeriodBalanceResponse {
   @ApiProperty({
     type: String,
@@ -31,6 +75,12 @@ export class EnvelopePeriodBalanceResponse {
     example: true,
   })
   current!: boolean;
+
+  @ApiProperty({
+    type: Boolean,
+    description: 'Даты денежной строки соответствуют половине конверта по историческим настройкам.',
+  })
+  matchesSlot!: boolean;
 }
 
 export class EnvelopePlanResponse {
@@ -75,6 +125,14 @@ export class EnvelopePlanResponse {
       'по возрастанию даты начала. Для конвертов без периодов — пустой список.',
   })
   periods!: EnvelopePeriodBalanceResponse[];
+
+  @ApiProperty({
+    type: EnvelopeTargetStateResponse,
+    nullable: true,
+    description:
+      'Период для задания цели: текущая либо ближайшая будущая половина конверта. Исторические денежные записи не определяют эти даты.',
+  })
+  targetPeriod!: EnvelopeTargetStateResponse | null;
 
   @ApiProperty({ type: PersonRefResponse })
   owner!: PersonRefResponse;

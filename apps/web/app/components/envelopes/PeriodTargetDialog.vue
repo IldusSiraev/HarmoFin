@@ -8,6 +8,7 @@ import { ownerNotice } from '../app/owner-label.js';
 import { type EnvelopePlanDto, useEnvelopePlanV2 } from '../../composables/useEnvelopePlanV2.js';
 import { ApiRequestError } from '../../composables/useApiClient.js';
 import { v2ErrorMessage } from '../../composables/useV2Error.js';
+import { toDecimalText } from './envelope-plan-kind.js';
 import { formatPlainDate } from '../obligations/format-plain-date.js';
 
 defineOptions({ name: 'PeriodTargetDialog' });
@@ -59,7 +60,11 @@ watch(
   () => [props.open, props.envelope?.id] as const,
   ([open]) => {
     if (!open) return;
-    value.value = '';
+    const target = props.envelope?.targetPeriod;
+    value.value =
+      target?.start === props.periodStart && target.targetMinor != null
+        ? toDecimalText(target.targetMinor)
+        : '';
     fieldError.value = '';
     formError.value = '';
     attempt = null;
@@ -91,7 +96,7 @@ async function confirm(): Promise<void> {
       attemptKey({ periodStart, body }),
     );
     attempt = null;
-    emit('changed', 'Цель текущего периода изменена.');
+    emit('changed', 'Цель периода изменена.');
   } catch (error) {
     if (error instanceof ApiRequestError && (error.problem.fieldErrors ?? []).length > 0) {
       fieldError.value = TARGET_TEXT;
@@ -113,21 +118,26 @@ function requestClose(): void {
 </script>
 
 <template>
-  <UiModal :open="open" title="Цель текущего периода" size="sm" @close="requestClose">
+  <UiModal :open="open" title="Цель периода" size="sm" @close="requestClose">
     <div v-if="envelope" class="target-dialog">
       <p class="target-dialog__muted target-dialog__name">{{ envelope.name }}</p>
+      <p v-if="envelope.targetPeriod?.targetStatus === 'DRAFT'" class="target-dialog__muted">
+        Это предложенная цель; она ещё не подтверждена.
+      </p>
+      <p v-else-if="envelope.targetPeriod?.targetStatus === 'UNSET'" class="target-dialog__muted">
+        Цель этого периода пока не задана.
+      </p>
       <p v-if="ownerNoticeText" class="target-dialog__muted" data-testid="target-owner-notice">
         {{ ownerNoticeText }}
       </p>
       <p v-if="periodStart === null" class="target-dialog__muted" data-testid="target-unavailable">
-        Текущая цель периода недоступна для изменения здесь: период этого конверта не определён.
-        Новое правило начнёт действовать со следующего периода.
+        Не удалось определить период этого конверта. Закройте окно и повторите попытку.
       </p>
       <template v-else>
         <p class="target-dialog__warning" role="note" data-testid="target-consequence">
           <AlertTriangle :size="16" aria-hidden="true" />
-          Внимание: подтверждённая цель периода с {{ formatPlainDate(periodStart) }} изменится на
-          указанную сумму. Распределения и остаток конверта не изменятся.
+          Внимание: цель периода с {{ formatPlainDate(periodStart) }} изменится на указанную сумму.
+          Распределения и остаток конверта не изменятся.
         </p>
         <label class="target-dialog__field">
           <span>Новая цель периода, ₽</span>

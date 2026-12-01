@@ -14,6 +14,7 @@ import {
   ShoppingCart,
 } from '@lucide/vue';
 
+import EnvelopePeriodBalances from './EnvelopePeriodBalances.vue';
 import FinanceMoney from '../finance/FinanceMoney.vue';
 import OperationGroup from '../operations/OperationGroup.vue';
 import { authorLabel } from '../operations/author-label.js';
@@ -216,7 +217,12 @@ const ownerNoticeText = computed(() =>
     @close="emit('close')"
   >
     <div v-if="envelope" class="plan-dialog">
-      <UiAmountHero label="Осталось" :amount-minor="envelope.balanceMinor">
+      <EnvelopePeriodBalances v-if="envelope.periodSlot" :envelope="envelope" />
+      <UiAmountHero
+        v-if="!envelope.periodSlot"
+        label="Осталось"
+        :amount-minor="envelope.balanceMinor"
+      >
         <template #aside>
           <span
             class="plan-dialog__status"
@@ -229,6 +235,10 @@ const ownerNoticeText = computed(() =>
         </template>
       </UiAmountHero>
 
+      <p v-if="envelope.periodSlot" class="plan-dialog__note">
+        Итого по всем периодам:
+        <FinanceMoney :minor-units="envelope.balanceMinor" currency="RUB" :scale="2" />
+      </p>
       <p v-if="ownerNoticeText" class="plan-dialog__note" data-testid="plan-dialog-owner-notice">
         {{ ownerNoticeText }}
       </p>
@@ -258,7 +268,9 @@ const ownerNoticeText = computed(() =>
             </dd>
           </div>
           <div v-if="ruleSummary" data-testid="plan-dialog-rule">
-            <dt>Правило пополнения</dt>
+            <dt>
+              {{ envelope.periodSlot ? 'Предлагать для следующих периодов' : 'Правило пополнения' }}
+            </dt>
             <dd>{{ ruleSummary }}</dd>
           </div>
           <div v-if="envelope.comment">

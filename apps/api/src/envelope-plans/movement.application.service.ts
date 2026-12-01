@@ -16,6 +16,15 @@ import type { MoveEnvelopeInput } from './movement.schemas.js';
 const RUB_SCALE = 2;
 const MOVE_ENVELOPE_OPERATION = 'MOVE_ENVELOPE';
 
+export type MovePreviewResult = {
+  status: number;
+  body: {
+    amountMinor: string;
+    sourceBalanceMinor: string;
+    sourcePeriod: { start: string; end: string } | null;
+    destinationPeriod: { start: string; end: string } | null;
+  };
+};
 export type MoveResult = {
   status: number;
   body: {
@@ -50,13 +59,38 @@ export class MovementApplicationService {
     private readonly planModelPolicy: PlanModelPolicy,
   ) {}
 
+  async preview(userId: string, budgetId: string, input: MoveEnvelopeInput) {
+    const result = await this.move(userId, budgetId, input, '', undefined, true);
+    return {
+      amountMinor: result.body.amountMinor,
+      sourceRemainingMinor: result.body.sourceBalanceMinor,
+      sourcePeriod: result.body.sourcePeriod,
+      destinationPeriod: result.body.destinationPeriod,
+    };
+  }
   async move(
     userId: string,
     budgetId: string,
     input: MoveEnvelopeInput,
     idempotencyKey: string,
     requestId?: string,
-  ): Promise<MoveResult> {
+  ): Promise<MoveResult>;
+  async move(
+    userId: string,
+    budgetId: string,
+    input: MoveEnvelopeInput,
+    idempotencyKey: string,
+    requestId: string | undefined,
+    preview: true,
+  ): Promise<MovePreviewResult>;
+  async move(
+    userId: string,
+    budgetId: string,
+    input: MoveEnvelopeInput,
+    idempotencyKey: string,
+    requestId?: string,
+    preview = false,
+  ): Promise<{ status: number; body: MoveResult['body'] | MovePreviewResult['body'] }> {
     const amountMinor = parseDecimalToMinorUnits(input.amount, RUB_SCALE, false);
     if (amountMinor === 0n) {
       throw validationFailed('Сумма переноса должна быть больше нуля.');
@@ -128,71 +162,100 @@ export class MovementApplicationService {
         }
       }
 
-      return this.idempotency.execute(
-        tx,
-        {
+      const execute = async (): Promise<{
+        status: number;
+        body: MoveResult['body'] | MovePreviewResult['body'];
+      }> => {
+        const actor = await requireAccessActor(tx, model.workspaceId, userId);
+        this.access.requireObjectOwner(actor, sourceEnvelope);
+
+        const timezone = await this.repository.requireBudgetTimezone(tx, budgetId);
+        const asOfDate = new Date(`${todayInTimezone(new Date(), timezone)}T00:00:00Z`);
+
+        const sourceBalance = await this.balances.balance(
+          tx,
           budgetId,
-          actorUserId: userId,
-          key: idempotencyKey,
-          operation: MOVE_ENVELOPE_OPERATION,
-          requestHash,
-        },
-        async () => {
-          const actor = await requireAccessActor(tx, model.workspaceId, userId);
-          this.access.requireObjectOwner(actor, sourceEnvelope);
+          sourceEnvelope.id,
+          sourcePeriodId,
+          asOfDate,
+        );
+        if (sourceBalance.balance < amountMinor) {
+          throw insufficientEnvelopeBalance();
+        }
 
-          const timezone = await this.repository.requireBudgetTimezone(tx, budgetId);
-          const asOfDate = new Date(`${todayInTimezone(new Date(), timezone)}T00:00:00Z`);
-
-          const sourceBalance = await this.balances.balance(
-            tx,
-            budgetId,
-            sourceEnvelope.id,
-            sourcePeriodId,
-            asOfDate,
-          );
-          if (sourceBalance.balance < amountMinor) {
-            throw insufficientEnvelopeBalance();
-          }
-
-          const movement = await this.repository.createMovement(tx, {
-            budgetId,
-            workspaceId: model.workspaceId,
-            actorUserId: userId,
-            sourceEnvelopeId: sourceEnvelope.id,
-            sourcePeriodId,
-            destinationEnvelopeId: destinationEnvelope?.id ?? null,
-            destinationPeriodId,
-            amountMinor,
-            effectiveOn: asOfDate,
-            requestId,
-          });
-
-          const destinationBalance = destinationEnvelope
-            ? await this.balances.balance(
-                tx,
-                budgetId,
-                destinationEnvelope.id,
-                destinationPeriodId,
-                asOfDate,
-              )
-            : null;
-          const cash = await this.repository.cashAt(tx, budgetId, asOfDate);
-
+        if (preview) {
+          const periodDates = async (envelopeId: string, id: string | null) => {
+            if (!id) return null;
+            const period = await this.repository.findPeriodDates(tx, budgetId, envelopeId, id);
+            return period
+              ? {
+                  start: period.startsOn.toISOString().slice(0, 10),
+                  end: period.endsOn.toISOString().slice(0, 10),
+                }
+              : null;
+          };
           return {
-            status: 201,
+            status: 200,
             body: {
-              movementId: movement.id,
               amountMinor: formatMinorUnits(amountMinor),
               sourceBalanceMinor: formatMinorUnits(sourceBalance.balance - amountMinor),
-              destinationBalanceMinor: destinationBalance
-                ? formatMinorUnits(destinationBalance.balance)
+              sourcePeriod: await periodDates(sourceEnvelope.id, sourcePeriodId),
+              destinationPeriod: destinationEnvelope
+                ? await periodDates(destinationEnvelope.id, destinationPeriodId)
                 : null,
-              cashMinor: formatMinorUnits(cash),
             },
           };
-        },
-      );
+        }
+        const movement = await this.repository.createMovement(tx, {
+          budgetId,
+          workspaceId: model.workspaceId,
+          actorUserId: userId,
+          sourceEnvelopeId: sourceEnvelope.id,
+          sourcePeriodId,
+          destinationEnvelopeId: destinationEnvelope?.id ?? null,
+          destinationPeriodId,
+          amountMinor,
+          effectiveOn: asOfDate,
+          requestId,
+        });
+
+        const destinationBalance = destinationEnvelope
+          ? await this.balances.balance(
+              tx,
+              budgetId,
+              destinationEnvelope.id,
+              destinationPeriodId,
+              asOfDate,
+            )
+          : null;
+        const cash = await this.repository.cashAt(tx, budgetId, asOfDate);
+
+        return {
+          status: 201,
+          body: {
+            movementId: movement.id,
+            amountMinor: formatMinorUnits(amountMinor),
+            sourceBalanceMinor: formatMinorUnits(sourceBalance.balance - amountMinor),
+            destinationBalanceMinor: destinationBalance
+              ? formatMinorUnits(destinationBalance.balance)
+              : null,
+            cashMinor: formatMinorUnits(cash),
+          },
+        };
+      };
+      return preview
+        ? execute()
+        : this.idempotency.execute<MoveResult['body'] | MovePreviewResult['body']>(
+            tx,
+            {
+              budgetId,
+              actorUserId: userId,
+              key: idempotencyKey,
+              operation: MOVE_ENVELOPE_OPERATION,
+              requestHash,
+            },
+            execute,
+          );
     });
   }
 }

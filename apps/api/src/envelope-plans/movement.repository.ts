@@ -17,6 +17,13 @@ export type MovementCreateParams = {
 };
 
 export class MovementRepository {
+  findPeriodDates(tx: Prisma.TransactionClient, budgetId: string, envelopeId: string, id: string) {
+    return tx.envelopePeriod.findFirst({
+      where: { budgetId, envelopeId, id },
+      select: { startsOn: true, endsOn: true },
+    });
+  }
+
   async lockBudget(tx: Prisma.TransactionClient, budgetId: string): Promise<void> {
     await tx.$queryRaw`
       SELECT "id" FROM "budgets"
