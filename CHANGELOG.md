@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.22.1](https://github.com/IldusSiraev/HarmoFin/compare/v1.22.0...v1.22.1) (2026-12-01)
+
+
+### Исправления
+
+* **ci:** align period tests and patch dependencies ([6c5c049](https://github.com/IldusSiraev/HarmoFin/commit/6c5c049a00befde91a8dd9b2ab0c4f344e3ba1f9))
+* **docker:** patch OpenSSL runtime libraries ([736b1eb](https://github.com/IldusSiraev/HarmoFin/commit/736b1ebae8010e532f00966d4cd74e4529f2b108))
+* **envelopes:** clarify period goals and balances ([478205b](https://github.com/IldusSiraev/HarmoFin/commit/478205b0d8c91cbb6908d15b09d4f1dda001cd95))
+
 ## [1.22.0](https://github.com/IldusSiraev/HarmoFin/compare/v1.21.1...v1.22.0) (2026-11-17)
 
 
