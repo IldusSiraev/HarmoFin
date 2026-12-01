@@ -113,6 +113,7 @@ export class EnvelopePlanController {
   ) {}
 
   @Get('expense-period-context')
+  @ApiResponse({ status: 403, type: ProblemDetailsResponse })
   @ApiQuery({ name: 'date', required: true, type: String, format: 'date' })
   @ApiOkResponse({ type: ExpensePeriodContextResponse })
   @ApiResponse({ status: 400, type: ProblemDetailsResponse })
@@ -581,6 +582,7 @@ export class EnvelopePlanController {
   }
 
   @Post('movements/preview')
+  @ApiResponse({ status: 422, type: ProblemDetailsResponse })
   @HttpCode(200)
   @UseGuards(CsrfGuard)
   @ApiBody({ type: MoveEnvelopeRequest })
